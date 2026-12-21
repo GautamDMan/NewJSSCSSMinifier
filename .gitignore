@@ -1,0 +1,6 @@
+target/
+*.jar
+*.zip
+.classpath
+.project
+.settings/
