@@ -8,12 +8,12 @@ import java.nio.file.*;
 import java.util.*;
 
 final class Minifier {
-    private static List<SourceFile> externs;
+											
 
-    private static synchronized List<SourceFile> externs() throws IOException {
-        if (externs == null) externs = AbstractCommandLineRunner.getBuiltinExterns(CompilerOptions.Environment.BROWSER);
-        return externs;
-    }
+																			   
+																														
+					   
+	 
 
     /** Writes only on success, so a failed run never damages earlier output. */
     static long minify(Path in, Path out, CompilationLevel level, boolean pretty) throws IOException {
@@ -42,7 +42,8 @@ final class Minifier {
         options.setEmitUseStrict(false);
         options.setOutputCharset(StandardCharsets.UTF_8);
         var compiler = new Compiler(new PrintStream(OutputStream.nullOutputStream()));
-        var result = compiler.compile(externs(), List.of(SourceFile.fromCode(name, code)), options);
+        var result = compiler.compile(
+                AbstractCommandLineRunner.getBuiltinExterns(options.getEnvironment()), List.of(SourceFile.fromCode(name, code)), options);
         if (!result.success) {
             var message = new StringJoiner("\n");
             for (var error : result.errors) message.add(error.toString());
