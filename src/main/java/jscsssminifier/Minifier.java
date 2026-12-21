@@ -8,13 +8,6 @@ import java.nio.file.*;
 import java.util.*;
 
 final class Minifier {
-											
-
-																			   
-																														
-					   
-	 
-
     /** Writes only on success, so a failed run never damages earlier output. */
     static long minify(Path in, Path out, CompilationLevel level, boolean pretty) throws IOException {
         if (Files.exists(out) && Files.isSameFile(in, out))

@@ -40,7 +40,13 @@ final class Batch {
                 jobs.submit(() -> one(row, inputs.get(row), outputs.get(row), level, pretty));
             }
             for (int i = 0; i < inputs.size(); i++) {
-                Result r = jobs.take().get();
+                Result r;
+                try {
+                    r = jobs.take().get();
+                } catch (InterruptedException e) {
+                    pool.shutdownNow(); // drop files that haven't started
+                    throw e;
+                }
                 String line = inputs.get(r.row()).getFileName() + ": " + r.message() + "\n";
                 report.append(line);
                 Path logDir = outputs.get(r.row()).getParent().getParent();

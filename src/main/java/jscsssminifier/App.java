@@ -1,5 +1,7 @@
 package jscsssminifier;
 
+import com.formdev.flatlaf.FlatDarkLaf;
+import com.formdev.flatlaf.FlatLaf;
 import com.formdev.flatlaf.FlatLightLaf;
 import com.google.javascript.jscomp.CompilationLevel;
 import java.awt.*;
@@ -30,13 +32,23 @@ public final class App {
     private final JTextField note = new JTextField();
     private final JProgressBar progress = new JProgressBar();
     private final List<JButton> buttons = new ArrayList<>();
+    private final JCheckBox dark = new JCheckBox("Dark mode", prefs.getBoolean("dark", false));
+    private final JButton cancel = new JButton("Cancel");
+    private final JButton open = new JButton("Open output folder");
+    private SwingWorker<String, Batch.Result> worker;
+    private Path lastOut;
     private boolean busy;
 
     public static void main(String[] args) {
         SwingUtilities.invokeLater(() -> {
-            FlatLightLaf.setup();
+            theme(Preferences.userNodeForPackage(App.class).getBoolean("dark", false));
             new App().show();
         });
+    }
+
+    private static void theme(boolean dark) {
+        if (dark) FlatDarkLaf.setup(); else FlatLightLaf.setup();
+        FlatLaf.updateUI();
     }
 
     private void show() {
@@ -45,21 +57,30 @@ public final class App {
         pretty.setSelected(prefs.getBoolean("pretty", false));
         note.setEnabled(false);
         log.addActionListener(e -> note.setEnabled(log.isSelected()));
+        dark.addActionListener(e -> {
+            prefs.putBoolean("dark", dark.isSelected());
+            theme(dark.isSelected());
+        });
 
         var settings = new JPanel(new GridLayout(0, 1, 0, 6));
         for (JComponent c : new JComponent[] {new JLabel("Suffix to remove"), suffix,
                 new JLabel("Output folder (name or full path)"), folder,
-                new JLabel("JavaScript optimization"), level, pretty, log, note}) settings.add(c);
+                new JLabel("JavaScript optimization"), level, pretty, log, note, dark}) settings.add(c);
         var side = new JPanel(new BorderLayout());
         side.add(settings, BorderLayout.NORTH);
 
         var bar = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         button(bar, "Add files or folders", this::choose);
-        button(bar, "Clear list", () -> { files.clear(); model.setRowCount(0); details.setText(""); });
+        button(bar, "Remove selected", this::removeSelected);
+        button(bar, "Clear list", () -> { files.clear(); model.setRowCount(0); details.setText(""); lastOut = null; open.setEnabled(false); });
 
         table.setRowHeight(26);
         table.setFillsViewportHeight(true);
-        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        table.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
+        table.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke("DELETE"), "remove");
+        table.getActionMap().put("remove", new AbstractAction() {
+            @Override public void actionPerformed(java.awt.event.ActionEvent e) { if (!busy) removeSelected(); }
+        });
         table.getColumnModel().getColumn(0).setPreferredWidth(240);
         table.getSelectionModel().addListSelectionListener(e -> {
             int row = table.getSelectedRow();
@@ -94,6 +115,12 @@ public final class App {
         progress.setString("Ready");
         bottom.add(progress);
         var actions = new JPanel();
+        cancel.setEnabled(false);
+        cancel.addActionListener(e -> { if (worker != null) worker.cancel(true); });
+        open.setEnabled(false);
+        open.addActionListener(e -> openOutput());
+        actions.add(open);
+        actions.add(cancel);
         button(actions, "Minify", this::run);
         frame.getRootPane().setDefaultButton(buttons.getLast());
         bottom.add(actions, BorderLayout.EAST);
@@ -117,6 +144,23 @@ public final class App {
         b.addActionListener(e -> action.run());
         buttons.add(b);
         panel.add(b);
+    }
+
+    private void removeSelected() {
+        int[] rows = table.getSelectedRows();
+        for (int i = rows.length - 1; i >= 0; i--) {
+            int row = table.convertRowIndexToModel(rows[i]);
+            files.remove(row);
+            model.removeRow(row);
+        }
+    }
+
+    private void openOutput() {
+        try {
+            Desktop.getDesktop().open(lastOut.toFile());
+        } catch (IOException | UnsupportedOperationException | IllegalArgumentException e) {
+            details.setText("Couldn't open " + lastOut + ": " + e.getMessage());
+        }
     }
 
     private void choose() {
@@ -178,11 +222,12 @@ public final class App {
         prefs.put("folder", folder.getText());
         prefs.putInt("level", level.getSelectedIndex());
         prefs.putBoolean("pretty", readable);
+        lastOut = null;
         setBusy(true);
         progress.setMaximum(inputs.size());
         progress.setValue(0);
 
-        new SwingWorker<String, Batch.Result>() {
+        worker = new SwingWorker<>() {
             private int done, failed;
 
             @Override protected String doInBackground() throws Exception {
@@ -195,6 +240,7 @@ public final class App {
                     model.setValueAt(r.ok() ? r.saved() : "", r.row(), 3);
                     model.setValueAt(r.message(), r.row(), 4);
                     if (!r.ok()) failed++;
+                    else if (lastOut == null) lastOut = outputs.get(r.row()).getParent();
                     progress.setValue(++done);
                     progress.setString(done + " of " + inputs.size());
                 }
@@ -204,6 +250,14 @@ public final class App {
                 // process() may still be queued, so summarize after it
                 SwingUtilities.invokeLater(() -> {
                     try {
+                        if (isCancelled()) {
+                            for (int i = 0; i < model.getRowCount(); i++)
+                                if ("Waiting".equals(model.getValueAt(i, 4))) model.setValueAt("Cancelled", i, 4);
+                            details.setText("Cancelled. Files already being processed may still have been saved.");
+                            progress.setString("Cancelled after " + done + " of " + inputs.size());
+                            setBusy(false);
+                            return;
+                        }
                         details.setText(get());
                         progress.setString((done - failed) + " minified, " + failed + " failed");
                     } catch (Exception e) {
@@ -212,11 +266,14 @@ public final class App {
                     setBusy(false);
                 });
             }
-        }.execute();
+        };
+        worker.execute();
     }
 
     private void setBusy(boolean value) {
         busy = value;
         buttons.forEach(b -> b.setEnabled(!value));
+        cancel.setEnabled(value);
+        open.setEnabled(!value && lastOut != null);
     }
 }
