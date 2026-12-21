@@ -23,7 +23,7 @@ final class Minifier {
         String result = in.toString().toLowerCase().endsWith(".css") ? css(code)
                 : js(in.getFileName().toString(), code, level, pretty);
         Files.createDirectories(out.getParent());
-        Path tmp = Files.createTempFile(out.getParent(), "min", ".tmp");
+        Path tmp = out.resolveSibling(out.getFileName() + "." + UUID.randomUUID() + ".tmp");
         try {
             Files.writeString(tmp, result);
             Files.move(tmp, out, StandardCopyOption.REPLACE_EXISTING);

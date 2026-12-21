@@ -6,10 +6,8 @@ import java.awt.*;
 import java.awt.datatransfer.DataFlavor;
 import java.io.*;
 import java.nio.file.*;
-import java.time.LocalDateTime;
 import java.util.*;
 import java.util.List;
-import java.util.concurrent.*;
 import java.util.prefs.Preferences;
 import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
@@ -157,18 +155,6 @@ public final class App {
         return bytes < 1024 ? bytes + " B" : String.format("%.1f KB", bytes / 1024.0);
     }
 
-    /** A relative folder name is created beside the source's folder, as the old app did. */
-    private Path target(Path in) {
-        String name = in.getFileName().toString();
-        int dot = name.lastIndexOf('.');
-        String stem = name.substring(0, dot), end = suffix.getText();
-        if (!end.isEmpty() && stem.length() > end.length()
-                && stem.toLowerCase().endsWith(end.toLowerCase()))
-            stem = stem.substring(0, stem.length() - end.length());
-        Path base = in.getParent().getParent() != null ? in.getParent().getParent() : in.getParent();
-        return base.resolve(folder.getText().trim()).resolve(stem + name.substring(dot)).normalize();
-    }
-
     private void run() {
         if (files.isEmpty() || folder.getText().isBlank()) {
             details.setText(files.isEmpty() ? "Add at least one file first." : "Enter an output folder.");
@@ -176,7 +162,7 @@ public final class App {
         }
         List<Path> inputs = List.copyOf(files), outputs;
         try {
-            outputs = inputs.stream().map(this::target).toList();
+            outputs = inputs.stream().map(p -> Batch.target(p, suffix.getText(), folder.getText())).toList();
         } catch (InvalidPathException e) {
             details.setText("The output folder isn't a valid path.");
             return;
@@ -187,7 +173,7 @@ public final class App {
         }
         var chosen = (CompilationLevel) level.getSelectedItem();
         boolean readable = pretty.isSelected(), logging = log.isSelected();
-        String message = note.getText();
+        String message = logging ? note.getText() : null;
         prefs.put("suffix", suffix.getText());
         prefs.put("folder", folder.getText());
         prefs.putInt("level", level.getSelectedIndex());
@@ -196,57 +182,19 @@ public final class App {
         progress.setMaximum(inputs.size());
         progress.setValue(0);
 
-        new SwingWorker<String, Object[]>() {
+        new SwingWorker<String, Batch.Result>() {
             private int done, failed;
 
             @Override protected String doInBackground() throws Exception {
-                var report = new StringBuilder();
-                var logs = new HashMap<Path, StringBuilder>();
-                int threads = Math.min(4, Runtime.getRuntime().availableProcessors());
-                try (var pool = Executors.newFixedThreadPool(threads)) {
-                    var jobs = new ExecutorCompletionService<Object[]>(pool);
-                    for (int i = 0; i < inputs.size(); i++) {
-                        int row = i;
-                        jobs.submit(() -> {
-                            Path in = inputs.get(row), out = outputs.get(row);
-                            try {
-                                long before = Files.size(in);
-                                long after = Minifier.minify(in, out, chosen, readable);
-                                String saved = before == 0 ? "0%" : Math.round(100.0 * (before - after) / before) + "%";
-                                return new Object[] {row, size(after), saved, "Saved to " + out};
-                            } catch (Throwable t) {
-                                return new Object[] {row, "", "", "Failed: " + t.getMessage()};
-                            }
-                        });
-                    }
-                    for (int i = 0; i < inputs.size(); i++) {
-                        Object[] r = jobs.take().get();
-                        int row = (int) r[0];
-                        String line = inputs.get(row).getFileName() + ": " + r[3] + "\n";
-                        report.append(line);
-                        logs.computeIfAbsent(outputs.get(row).getParent().getParent(), k -> new StringBuilder()).append(line);
-                        publish(r);
-                    }
-                }
-                if (logging) for (var entry : logs.entrySet()) {
-                    if (entry.getKey() == null) continue;
-                    try {
-                        Files.createDirectories(entry.getKey());
-                        Files.writeString(entry.getKey().resolve("log.txt"),
-                                "\n" + LocalDateTime.now() + " " + message + "\n" + entry.getValue(),
-                                StandardOpenOption.CREATE, StandardOpenOption.APPEND);
-                    } catch (IOException e) {
-                        report.append("Couldn't write log.txt: ").append(e.getMessage()).append('\n');
-                    }
-                }
-                return report.toString();
+                return Batch.run(inputs, outputs, chosen, readable, message, this::publish);
             }
 
-            @Override protected void process(List<Object[]> rows) {
-                for (Object[] r : rows) {
-                    int row = (int) r[0];
-                    for (int c = 1; c < 4; c++) model.setValueAt(r[c], row, c + 1);
-                    if (((String) r[3]).startsWith("Failed")) failed++;
+            @Override protected void process(List<Batch.Result> results) {
+                for (var r : results) {
+                    model.setValueAt(r.ok() ? size(r.after()) : "", r.row(), 2);
+                    model.setValueAt(r.ok() ? r.saved() : "", r.row(), 3);
+                    model.setValueAt(r.message(), r.row(), 4);
+                    if (!r.ok()) failed++;
                     progress.setValue(++done);
                     progress.setString(done + " of " + inputs.size());
                 }
