@@ -1,18 +1,24 @@
 package jscsssminifier;
 
-import com.google.javascript.jscomp.CompilationLevel;
 import java.io.IOException;
 import java.nio.charset.MalformedInputException;
-import java.nio.file.*;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
-import java.util.*;
-import java.util.concurrent.*;
+import java.util.HashMap;
+import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.Executors;
 import java.util.function.Consumer;
+
+import com.google.javascript.jscomp.CompilationLevel;
 
 /** File processing, with no UI code. */
 final class Batch {
     record Result(int row, boolean ok, long before, long after, String message) {
-        String saved() { return before == 0 ? "0%" : Math.round(100.0 * (before - after) / before) + "%"; }
+        int savedPercent() { return before == 0 ? 0 : (int) Math.round(100.0 * (before - after) / before); }
     }
 
     /** A relative folder name is created beside the source's folder. */

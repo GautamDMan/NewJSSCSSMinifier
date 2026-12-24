@@ -35,7 +35,41 @@ Open `src/main/java/jscsssminifier/App.java` and click **Run** or **Debug** abov
 
 ## Using the app
 
-Drop files or folders onto the table, then press **Minify**. Folders are searched at the top level only, for `.js` and `.css` names containing the suffix (`_dev` by default).
+Drop files or folders onto the table, or use **Add files or folders**, then press **Minify**. Folders are searched at the top level only, for `.js` and `.css` names containing the suffix (`_dev` by default).
+
+- Click a column header to sort. Click **Modified** twice for newest first.
+- **Remove selected** (or the Delete key) takes files off the list. **Clear list** empties it.
+- **Cancel** stops a run. Files already being processed may still be saved.
+- **Open output folder** is available after a run that saved at least one file.
+- **Dark mode** switches the theme straight away.
+
+## Saved settings
+
+The app remembers these between runs:
+
+| Setting | When it is saved |
+|---|---|
+| Dark mode | As soon as you tick the box |
+| Suffix, output folder, JavaScript level, "Keep JavaScript readable" | When you press Minify, and when you close the window |
+| Log file option and its note | When you press Minify, and when you close the window |
+| Last input folder | When files are added, by the dialog or by drag and drop |
+| Window size, position and maximized state | When you close the window |
+
+The list of files is not saved, so it starts empty each time.
+
+Settings are stored per user by Java, not in the project folder. On Windows they are in the registry. To reset them, run this in PowerShell:
+
+    Remove-Item -Path "HKCU:\Software\JavaSoft\Prefs\jscsssminifier" -Recurse
+
+## Tests
+
+`mvn clean package` also runs the tests. To run only the tests:
+
+    mvn test
+
+## License
+
+MIT. See the `LICENSE` file.
 
 ## Troubleshooting
 

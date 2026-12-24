@@ -4,16 +4,23 @@ import java.awt.BorderLayout;
 import java.awt.Desktop;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.GraphicsEnvironment;
 import java.awt.GridLayout;
+import java.awt.Rectangle;
 import java.awt.datatransfer.DataFlavor;
+import java.awt.datatransfer.UnsupportedFlavorException;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
 import java.util.prefs.Preferences;
 
 import javax.swing.AbstractAction;
@@ -34,6 +41,7 @@ import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
+import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.TransferHandler;
@@ -45,15 +53,14 @@ import com.formdev.flatlaf.FlatLightLaf;
 import com.google.javascript.jscomp.CompilationLevel;
 
 public final class App {
-
     private final Preferences prefs = Preferences.userNodeForPackage(App.class);
     private final JFrame frame = new JFrame("JS & CSS Minifier");
     private final List<Path> files = new ArrayList<>();
     private final DefaultTableModel model = new DefaultTableModel(
-            new String[]{"File", "Before", "After", "Saved", "Status"}, 0) {
-        @Override
-        public boolean isCellEditable(int r, int c) {
-            return false;
+            new String[] {"File", "Modified", "Before", "After", "Saved", "Status"}, 0) {
+        @Override public boolean isCellEditable(int r, int c) { return false; }
+        @Override public Class<?> getColumnClass(int c) {
+            return switch (c) { case 1, 2, 3 -> Long.class; case 4 -> Integer.class; default -> String.class; };
         }
     };
     private final JTable table = new JTable(model);
@@ -66,7 +73,7 @@ public final class App {
     private final JTextField note = new JTextField();
     private final JProgressBar progress = new JProgressBar();
     private final List<JButton> buttons = new ArrayList<>();
-    private final JCheckBox dark = new JCheckBox("Dark mode", prefs.getBoolean("dark", true));
+    private final JCheckBox dark = new JCheckBox("Dark mode", prefs.getBoolean("dark", false));
     private final JButton cancel = new JButton("Cancel");
     private final JButton open = new JButton("Open output folder");
     private SwingWorker<String, Batch.Result> worker;
@@ -75,17 +82,13 @@ public final class App {
 
     public static void main(String[] args) {
         SwingUtilities.invokeLater(() -> {
-            theme(Preferences.userNodeForPackage(App.class).getBoolean("dark", true));
+            theme(Preferences.userNodeForPackage(App.class).getBoolean("dark", false));
             new App().show();
         });
     }
 
     private static void theme(boolean dark) {
-        if (dark) {
-            FlatDarkLaf.setup();
-        } else {
-            FlatLightLaf.setup();
-        }
+        if (dark) FlatDarkLaf.setup(); else FlatLightLaf.setup();
         FlatLaf.updateUI();
     }
 
@@ -93,7 +96,9 @@ public final class App {
         level.setSelectedIndex(Math.clamp(prefs.getInt("level", 1), 0, level.getItemCount() - 1));
         level.setToolTipText("ADVANCED renames properties and can break code that other files or HTML use");
         pretty.setSelected(prefs.getBoolean("pretty", false));
-        note.setEnabled(false);
+        log.setSelected(prefs.getBoolean("log", false));
+        note.setText(prefs.get("note", ""));
+        note.setEnabled(log.isSelected());
         log.addActionListener(e -> note.setEnabled(log.isSelected()));
         dark.addActionListener(e -> {
             prefs.putBoolean("dark", dark.isSelected());
@@ -101,65 +106,53 @@ public final class App {
         });
 
         var settings = new JPanel(new GridLayout(0, 1, 0, 6));
-        for (JComponent c : new JComponent[]{new JLabel("Suffix to remove"), suffix,
-            new JLabel("Output folder (name or full path)"), folder,
-            new JLabel("JavaScript optimization"), level, pretty, log, note, dark}) {
-            settings.add(c);
-        }
+        for (JComponent c : new JComponent[] {new JLabel("Suffix to remove"), suffix,
+                new JLabel("Output folder (name or full path)"), folder,
+                new JLabel("JavaScript optimization"), level, pretty, log, note, dark}) settings.add(c);
         var side = new JPanel(new BorderLayout());
         side.add(settings, BorderLayout.NORTH);
 
         var bar = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         button(bar, "Add files or folders", this::choose);
         button(bar, "Remove selected", this::removeSelected);
-        button(bar, "Clear list", () -> {
-            files.clear();
-            model.setRowCount(0);
-            details.setText("");
-            lastOut = null;
-            open.setEnabled(false);
-        });
+        button(bar, "Clear list", () -> { files.clear(); model.setRowCount(0); details.setText(""); lastOut = null; open.setEnabled(false); });
 
         table.setRowHeight(26);
         table.setFillsViewportHeight(true);
         table.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
         table.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke("DELETE"), "remove");
         table.getActionMap().put("remove", new AbstractAction() {
-            @Override
-            public void actionPerformed(java.awt.event.ActionEvent e) {
-                if (!busy) {
-                    removeSelected();
-            
-                }}
+            @Override public void actionPerformed(java.awt.event.ActionEvent e) { if (!busy) removeSelected(); }
         });
-        table.getColumnModel().getColumn(0).setPreferredWidth(240);
+        table.setAutoCreateRowSorter(true);
+        table.getColumnModel().getColumn(0).setPreferredWidth(220);
+        table.getColumnModel().getColumn(1).setPreferredWidth(130);
+        table.getColumnModel().getColumn(5).setPreferredWidth(240);
+        column(1, v -> v == 0 ? "" : DATE.format(Instant.ofEpochMilli(v)), false);
+        column(2, App::size, true);
+        column(3, App::size, true);
+        column(4, v -> v + "%", true);
         table.getSelectionModel().addListSelectionListener(e -> {
-            int row = table.getSelectedRow();
-            if (row >= 0) {
-                details.setText(files.get(row) + "\n" + model.getValueAt(row, 4));
-            }
+            int view = table.getSelectedRow();
+            if (view < 0) return;
+            int row = table.convertRowIndexToModel(view);
+            details.setText(files.get(row) + "\n" + model.getValueAt(row, 5));
         });
         details.setEditable(false);
         details.setLineWrap(true);
         details.setText("Drop .js and .css files or folders onto the table.");
 
         var drop = new TransferHandler() {
-            @Override
-            public boolean canImport(TransferSupport s) {
+            @Override public boolean canImport(TransferSupport s) {
                 return !busy && s.isDataFlavorSupported(DataFlavor.javaFileListFlavor);
             }
-
-            @Override
-            public boolean importData(TransferSupport s) {
-                if (!canImport(s)) {
-                    return false;
-                }
+            @Override public boolean importData(TransferSupport s) {
+                if (!canImport(s)) return false;
                 try {
-                    for (Object f : (List<?>) s.getTransferable().getTransferData(DataFlavor.javaFileListFlavor)) {
+                    for (Object f : (List<?>) s.getTransferable().getTransferData(DataFlavor.javaFileListFlavor))
                         add(((File) f).toPath());
-                    }
                     return true;
-                } catch (Exception ex) {
+                } catch (UnsupportedFlavorException | IOException ex) {
                     details.setText("Couldn't read the dropped files: " + ex.getMessage());
                     return false;
                 }
@@ -175,11 +168,7 @@ public final class App {
         bottom.add(progress);
         var actions = new JPanel();
         cancel.setEnabled(false);
-        cancel.addActionListener(e -> {
-            if (worker != null) {
-                worker.cancel(true);
-        
-            }});
+        cancel.addActionListener(e -> cancelRun());
         open.setEnabled(false);
         open.addActionListener(e -> openOutput());
         actions.add(open);
@@ -196,9 +185,11 @@ public final class App {
         root.add(bottom, BorderLayout.SOUTH);
         frame.setContentPane(root);
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        frame.setSize(940, 600);
+        frame.addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override public void windowClosing(java.awt.event.WindowEvent e) { saveSettings(); }
+        });
         frame.setMinimumSize(new Dimension(720, 480));
-        frame.setLocationRelativeTo(null);
+        restoreWindow();
         frame.setVisible(true);
     }
 
@@ -209,10 +200,43 @@ public final class App {
         panel.add(b);
     }
 
+    private void saveSettings() {
+        prefs.put("suffix", suffix.getText());
+        prefs.put("folder", folder.getText());
+        prefs.putInt("level", level.getSelectedIndex());
+        prefs.putBoolean("pretty", pretty.isSelected());
+        prefs.putBoolean("log", log.isSelected());
+        prefs.put("note", note.getText());
+        boolean maximized = (frame.getExtendedState() & JFrame.MAXIMIZED_BOTH) == JFrame.MAXIMIZED_BOTH;
+        prefs.putBoolean("maximized", maximized);
+        if (!maximized) { // a maximized window's size is not worth keeping
+            var b = frame.getBounds();
+            prefs.putInt("x", b.x);
+            prefs.putInt("y", b.y);
+            prefs.putInt("w", b.width);
+            prefs.putInt("h", b.height);
+        }
+    }
+
+    private void restoreWindow() {
+        frame.setSize(prefs.getInt("w", 940), prefs.getInt("h", 600));
+        var saved = new Rectangle(prefs.getInt("x", 0), prefs.getInt("y", 0), frame.getWidth(), frame.getHeight());
+        boolean visible = prefs.getInt("w", 0) > 0 && Arrays.stream(
+                GraphicsEnvironment.getLocalGraphicsEnvironment().getScreenDevices())
+                .anyMatch(d -> d.getDefaultConfiguration().getBounds().contains(saved.x + 50, saved.y + 20));
+        if (visible) frame.setLocation(saved.x, saved.y); else frame.setLocationRelativeTo(null);
+        if (prefs.getBoolean("maximized", false)) frame.setExtendedState(JFrame.MAXIMIZED_BOTH);
+    }
+
+    private void cancelRun() {
+        if (worker != null && !worker.cancel(true)) details.setText("The run has already finished.");
+    }
+
     private void removeSelected() {
-        int[] rows = table.getSelectedRows();
-        for (int i = rows.length - 1; i >= 0; i--) {
-            int row = table.convertRowIndexToModel(rows[i]);
+        // convert first, then remove from the highest model row down, because a sorted view's order differs
+        var rows = Arrays.stream(table.getSelectedRows()).map(table::convertRowIndexToModel)
+                .boxed().sorted(Comparator.reverseOrder()).toList();
+        for (int row : rows) {
             files.remove(row);
             model.removeRow(row);
         }
@@ -226,27 +250,32 @@ public final class App {
         }
     }
 
+    private static final java.time.format.DateTimeFormatter DATE =
+            java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(java.time.ZoneId.systemDefault());
+
+    /** Numbers stay numeric in the model so sorting is correct; this only formats them for display. */
+    private void column(int index, java.util.function.Function<Long, String> format, boolean right) {
+        table.getColumnModel().getColumn(index).setCellRenderer(new javax.swing.table.DefaultTableCellRenderer() {
+            { if (right) setHorizontalAlignment(SwingConstants.RIGHT); }
+            @Override protected void setValue(Object v) {
+                setText(v instanceof Number n ? format.apply(n.longValue()) : "");
+            }
+        });
+    }
+
     private void choose() {
         var chooser = new JFileChooser(prefs.get("dir", "."));
         chooser.setFileSelectionMode(JFileChooser.FILES_AND_DIRECTORIES);
         chooser.setMultiSelectionEnabled(true);
-        if (chooser.showOpenDialog(frame) != JFileChooser.APPROVE_OPTION) {
-            return;
-        }
-        prefs.put("dir", chooser.getCurrentDirectory().getPath());
-        for (File f : chooser.getSelectedFiles()) {
-            add(f.toPath());
-        }
+        if (chooser.showOpenDialog(frame) != JFileChooser.APPROVE_OPTION) return;
+        for (File f : chooser.getSelectedFiles()) add(f.toPath());
     }
 
     private static boolean supported(Path p) {
         return p.toString().toLowerCase().matches("(?s).*\\.(js|css)");
     }
 
-    /**
-     * Explicit files are always accepted; folder contents must match the
-     * suffix.
-     */
+    /** Explicit files are always accepted; folder contents must match the suffix. */
     private void add(Path path) {
         path = path.toAbsolutePath().normalize();
         if (Files.isDirectory(path)) {
@@ -255,15 +284,15 @@ public final class App {
                 var found = list.filter(p -> Files.isRegularFile(p) && supported(p)
                         && p.getFileName().toString().toLowerCase().contains(wanted)).sorted().toList();
                 found.forEach(this::add);
-                if (found.isEmpty()) {
-                    details.setText("No matching .js or .css files in " + path);
-                }
+                if (found.isEmpty()) details.setText("No matching .js or .css files in " + path);
             } catch (IOException e) {
                 details.setText("Couldn't open " + path + ": " + e.getMessage());
             }
         } else if (supported(path) && !files.contains(path)) {
             files.add(path);
-            model.addRow(new Object[]{path.getFileName(), size(path.toFile().length()), "", "", "Waiting"});
+            prefs.put("dir", path.getParent().toString());
+            model.addRow(new Object[] {path.getFileName().toString(), path.toFile().lastModified(),
+                    path.toFile().length(), null, null, "Waiting"});
         }
     }
 
@@ -290,10 +319,7 @@ public final class App {
         var chosen = (CompilationLevel) level.getSelectedItem();
         boolean readable = pretty.isSelected(), logging = log.isSelected();
         String message = logging ? note.getText() : null;
-        prefs.put("suffix", suffix.getText());
-        prefs.put("folder", folder.getText());
-        prefs.putInt("level", level.getSelectedIndex());
-        prefs.putBoolean("pretty", readable);
+        saveSettings();
         lastOut = null;
         setBusy(true);
         progress.setMaximum(inputs.size());
@@ -302,38 +328,29 @@ public final class App {
         worker = new SwingWorker<>() {
             private int done, failed;
 
-            @Override
-            protected String doInBackground() throws Exception {
+            @Override protected String doInBackground() throws Exception {
                 return Batch.run(inputs, outputs, chosen, readable, message, this::publish);
             }
 
-            @Override
-            protected void process(List<Batch.Result> results) {
+            @Override protected void process(List<Batch.Result> results) {
                 for (var r : results) {
-                    model.setValueAt(r.ok() ? size(r.after()) : "", r.row(), 2);
-                    model.setValueAt(r.ok() ? r.saved() : "", r.row(), 3);
-                    model.setValueAt(r.message(), r.row(), 4);
-                    if (!r.ok()) {
-                        failed++; 
-                    }else if (lastOut == null) {
-                        lastOut = outputs.get(r.row()).getParent();
-                    }
+                    model.setValueAt(r.ok() ? r.after() : null, r.row(), 3);
+                    model.setValueAt(r.ok() ? r.savedPercent() : null, r.row(), 4);
+                    model.setValueAt(r.message(), r.row(), 5);
+                    if (!r.ok()) failed++;
+                    else if (lastOut == null) lastOut = outputs.get(r.row()).getParent();
                     progress.setValue(++done);
                     progress.setString(done + " of " + inputs.size());
                 }
             }
 
-            @Override
-            protected void done() {
+            @Override protected void done() {
                 // process() may still be queued, so summarize after it
                 SwingUtilities.invokeLater(() -> {
                     try {
                         if (isCancelled()) {
-                            for (int i = 0; i < model.getRowCount(); i++) {
-                                if ("Waiting".equals(model.getValueAt(i, 4))) {
-                                    model.setValueAt("Cancelled", i, 4);
-                                }
-                            }
+                            for (int i = 0; i < model.getRowCount(); i++)
+                                if ("Waiting".equals(model.getValueAt(i, 5))) model.setValueAt("Cancelled", i, 5);
                             details.setText("Cancelled. Files already being processed may still have been saved.");
                             progress.setString("Cancelled after " + done + " of " + inputs.size());
                             setBusy(false);
@@ -341,8 +358,12 @@ public final class App {
                         }
                         details.setText(get());
                         progress.setString((done - failed) + " minified, " + failed + " failed");
-                    } catch (Exception e) {
-                        details.setText("The run stopped: " + e.getMessage());
+                    } catch (ExecutionException e) {
+                        Throwable cause = e.getCause() != null ? e.getCause() : e;
+                        String reason = cause.getMessage() != null ? cause.getMessage() : cause.getClass().getName();
+                        details.setText("The run stopped: " + reason);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
                     }
                     setBusy(false);
                 });
