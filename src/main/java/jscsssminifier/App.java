@@ -44,6 +44,8 @@ public final class App {
     private SwingWorker<String, Batch.Result> worker;
     private Path lastOut;
     private final JButton minifySelected = new JButton("Minify selected");
+    private final JTextField inputFolder = new JTextField(prefs.get("input", ""));
+    private final Set<Path> sources = new LinkedHashSet<>(); // what was added, so startup can reload it
     private boolean busy;
 
     public static void main(String[] args) {
@@ -72,7 +74,12 @@ public final class App {
         });
 
         var settings = new JPanel(new GridLayout(0, 1, 0, 6));
-        for (JComponent c : new JComponent[] {new JLabel("Suffix to remove"), suffix,
+        inputFolder.addActionListener(e -> loadInput());
+        var inputButtons = new JPanel(new GridLayout(1, 2, 6, 0));
+        button(inputButtons, "Browse…", this::browseInput);
+        button(inputButtons, "Reload", this::loadInput);
+        for (JComponent c : new JComponent[] {new JLabel("Input folder"), inputFolder, inputButtons,
+                new JLabel("Suffix to remove"), suffix,
                 new JLabel("Output folder (name or full path)"), folder,
                 new JLabel("JavaScript optimization"), level, pretty, log, note, dark}) settings.add(c);
         var side = new JPanel(new BorderLayout());
@@ -81,7 +88,7 @@ public final class App {
         var bar = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         button(bar, "Add files or folders", this::choose);
         button(bar, "Remove selected", this::removeSelected);
-        button(bar, "Clear list", () -> { files.clear(); model.setRowCount(0); details.setText(""); lastOut = null; open.setEnabled(false); });
+        button(bar, "Clear list", this::clearList);
 
         table.setRowHeight(26);
         table.setFillsViewportHeight(true);
@@ -130,7 +137,7 @@ public final class App {
                 if (!canImport(s)) return false;
                 try {
                     for (Object f : (List<?>) s.getTransferable().getTransferData(DataFlavor.javaFileListFlavor))
-                        add(((File) f).toPath());
+                        addSource(((File) f).toPath());
                     return true;
                 } catch (UnsupportedFlavorException | IOException ex) {
                     details.setText("Couldn't read the dropped files: " + ex.getMessage());
@@ -163,7 +170,10 @@ public final class App {
         var root = new JPanel(new BorderLayout(16, 12));
         root.setBorder(BorderFactory.createEmptyBorder(16, 16, 12, 16));
         root.add(bar, BorderLayout.NORTH);
-        root.add(side, BorderLayout.WEST);
+        var sideScroll = new JScrollPane(side, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+                ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        sideScroll.setBorder(null);
+        root.add(sideScroll, BorderLayout.WEST);
         root.add(split);
         root.add(bottom, BorderLayout.SOUTH);
         frame.setContentPane(root);
@@ -173,6 +183,7 @@ public final class App {
         });
         frame.setMinimumSize(new Dimension(720, 480));
         restoreWindow();
+        loadSources();
         frame.setVisible(true);
     }
 
@@ -184,6 +195,7 @@ public final class App {
     }
 
     private void saveSettings() {
+        prefs.put("input", inputFolder.getText());
         prefs.put("suffix", suffix.getText());
         prefs.put("folder", folder.getText());
         prefs.putInt("level", level.getSelectedIndex());
@@ -202,7 +214,7 @@ public final class App {
     }
 
     private void restoreWindow() {
-        frame.setSize(prefs.getInt("w", 940), prefs.getInt("h", 600));
+        frame.setSize(prefs.getInt("w", 940), prefs.getInt("h", 680));
         var saved = new Rectangle(prefs.getInt("x", 0), prefs.getInt("y", 0), frame.getWidth(), frame.getHeight());
         boolean visible = prefs.getInt("w", 0) > 0 && Arrays.stream(
                 GraphicsEnvironment.getLocalGraphicsEnvironment().getScreenDevices())
@@ -215,14 +227,82 @@ public final class App {
         if (worker != null && !worker.cancel(true)) details.setText("The run has already finished.");
     }
 
+    private void clearList() {
+        files.clear();
+        model.setRowCount(0);
+        details.setText("");
+        lastOut = null;
+        open.setEnabled(false);
+        sources.clear();
+        saveSources();
+    }
+
+    private void browseInput() {
+        var chooser = new JFileChooser(inputFolder.getText().isBlank() ? prefs.get("dir", ".") : inputFolder.getText());
+        chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+        if (chooser.showOpenDialog(frame) != JFileChooser.APPROVE_OPTION) return;
+        inputFolder.setText(chooser.getSelectedFile().getPath());
+        loadInput();
+    }
+
+    /** Replaces the list with the matching files of the input folder. */
+    private void loadInput() {
+        Path dir;
+        try {
+            dir = Path.of(inputFolder.getText().trim());
+        } catch (InvalidPathException e) {
+            details.setText("The input folder isn't a valid path.");
+            return;
+        }
+        if (inputFolder.getText().isBlank() || !Files.isDirectory(dir)) {
+            details.setText("Input folder not found: " + inputFolder.getText());
+            return;
+        }
+        clearList();
+        prefs.put("input", dir.toString());
+        addSource(dir);
+    }
+
+    /** Adds what the user chose and remembers it for the next start. */
+    private void addSource(Path path) {
+        path = path.toAbsolutePath().normalize();
+        sources.add(path);
+        add(path);
+        saveSources();
+    }
+
+    private void saveSources() {
+        var saved = new StringBuilder();
+        for (Path p : sources) { // a preference value has a length limit
+            if (saved.length() + p.toString().length() + 1 > Preferences.MAX_VALUE_LENGTH) break;
+            saved.append(p).append('\n');
+        }
+        prefs.put("sources", saved.toString());
+    }
+
+    private void loadSources() {
+        for (String line : prefs.get("sources", "").split("\n")) {
+            if (line.isBlank()) continue;
+            try {
+                Path p = Path.of(line);
+                sources.add(p); // kept even if missing now, e.g. a drive that is not connected
+                if (Files.exists(p)) add(p);
+            } catch (InvalidPathException ignored) {
+                // a path saved on another system
+            }
+        }
+    }
+
     private void removeSelected() {
         // convert first, then remove from the highest model row down, because a sorted view's order differs
         var rows = Arrays.stream(table.getSelectedRows()).map(table::convertRowIndexToModel)
                 .boxed().sorted(Comparator.reverseOrder()).toList();
         for (int row : rows) {
+            sources.remove(files.get(row)); // a file that came from a folder returns when that folder reloads
             files.remove(row);
             model.removeRow(row);
         }
+        saveSources();
     }
 
     private void openOutput() {
@@ -251,7 +331,7 @@ public final class App {
         chooser.setFileSelectionMode(JFileChooser.FILES_AND_DIRECTORIES);
         chooser.setMultiSelectionEnabled(true);
         if (chooser.showOpenDialog(frame) != JFileChooser.APPROVE_OPTION) return;
-        for (File f : chooser.getSelectedFiles()) add(f.toPath());
+        for (File f : chooser.getSelectedFiles()) addSource(f.toPath());
     }
 
     private static boolean supported(Path p) {

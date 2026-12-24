@@ -35,7 +35,7 @@ Open `src/main/java/jscsssminifier/App.java` and click **Run** or **Debug** abov
 
 ## Using the app
 
-Drop files or folders onto the table, or use **Add files or folders**, then press **Minify all**, or select some rows and press **Minify selected**. Folders are searched at the top level only, for `.js` and `.css` names containing the suffix (`_dev` by default).
+Type or **Browse…** an input folder to fill the list from it (**Reload** rescans it), or drop files or folders onto the table, or use **Add files or folders**, then press **Minify all**, or select some rows and press **Minify selected**. Folders are searched at the top level only, for `.js` and `.css` names containing the suffix (`_dev` by default).
 
 - **Minify all** runs every file in the list. **Minify selected** runs only the highlighted rows, and is available when at least one row is selected. Click empty space below the list, or press Escape, to select nothing.
 - Click a column header to sort. Click **Modified** twice for newest first.
@@ -53,10 +53,12 @@ The app remembers these between runs:
 | Dark mode | As soon as you tick the box |
 | Suffix, output folder, JavaScript level, "Keep JavaScript readable" | When you press Minify, and when you close the window |
 | Log file option and its note | When you press Minify, and when you close the window |
-| Last input folder | When files are added, by the dialog or by drag and drop |
+| Input folder box | When you press Minify, and when you close the window |
+| Files and folders you added (reloaded at startup) | Each time you add or remove one |
+| Folder where the file dialog opens next | When files are added, by the dialog or by drag and drop |
 | Window size, position and maximized state | When you close the window |
 
-The list of files is not saved, so it starts empty each time.
+The list is rebuilt at startup from the files and folders you added, not saved as it was. Folders are scanned again, so new matching files appear and deleted ones don't. If you remove one file that came from a folder, it returns after a restart, because the folder is what's remembered. Use **Clear list** to forget everything.
 
 Settings are stored per user by Java, not in the project folder. On Windows they are in the registry. To reset them, run this in PowerShell:
 
