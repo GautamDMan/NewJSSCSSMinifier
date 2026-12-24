@@ -1,56 +1,21 @@
 package jscsssminifier;
 
-import java.awt.BorderLayout;
-import java.awt.Desktop;
-import java.awt.Dimension;
-import java.awt.FlowLayout;
-import java.awt.GraphicsEnvironment;
-import java.awt.GridLayout;
-import java.awt.Rectangle;
-import java.awt.datatransfer.DataFlavor;
-import java.awt.datatransfer.UnsupportedFlavorException;
-import java.io.File;
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
-import java.nio.file.Path;
-import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Comparator;
-import java.util.HashSet;
-import java.util.List;
-import java.util.concurrent.ExecutionException;
-import java.util.prefs.Preferences;
-
-import javax.swing.AbstractAction;
-import javax.swing.BorderFactory;
-import javax.swing.JButton;
-import javax.swing.JCheckBox;
-import javax.swing.JComboBox;
-import javax.swing.JComponent;
-import javax.swing.JFileChooser;
-import javax.swing.JFrame;
-import javax.swing.JLabel;
-import javax.swing.JPanel;
-import javax.swing.JProgressBar;
-import javax.swing.JScrollPane;
-import javax.swing.JSplitPane;
-import javax.swing.JTable;
-import javax.swing.JTextArea;
-import javax.swing.JTextField;
-import javax.swing.KeyStroke;
-import javax.swing.ListSelectionModel;
-import javax.swing.SwingConstants;
-import javax.swing.SwingUtilities;
-import javax.swing.SwingWorker;
-import javax.swing.TransferHandler;
-import javax.swing.table.DefaultTableModel;
-
 import com.formdev.flatlaf.FlatDarkLaf;
 import com.formdev.flatlaf.FlatLaf;
 import com.formdev.flatlaf.FlatLightLaf;
 import com.google.javascript.jscomp.CompilationLevel;
+import java.awt.*;
+import java.awt.datatransfer.DataFlavor;
+import java.awt.datatransfer.UnsupportedFlavorException;
+import java.io.*;
+import java.nio.file.*;
+import java.time.Instant;
+import java.util.*;
+import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.prefs.Preferences;
+import javax.swing.*;
+import javax.swing.table.DefaultTableModel;
 
 public final class App {
     private final Preferences prefs = Preferences.userNodeForPackage(App.class);
@@ -78,6 +43,7 @@ public final class App {
     private final JButton open = new JButton("Open output folder");
     private SwingWorker<String, Batch.Result> worker;
     private Path lastOut;
+    private final JButton minifySelected = new JButton("Minify selected");
     private boolean busy;
 
     public static void main(String[] args) {
@@ -125,6 +91,20 @@ public final class App {
             @Override public void actionPerformed(java.awt.event.ActionEvent e) { if (!busy) removeSelected(); }
         });
         table.setAutoCreateRowSorter(true);
+        table.getSelectionModel().addListSelectionListener(e -> {
+            int n = table.getSelectedRowCount();
+            minifySelected.setText(n > 0 ? "Minify selected (" + n + ")" : "Minify selected");
+            minifySelected.setEnabled(!busy && n > 0);
+        });
+        table.addMouseListener(new java.awt.event.MouseAdapter() { // click empty space to select nothing
+            @Override public void mousePressed(java.awt.event.MouseEvent e) {
+                if (table.rowAtPoint(e.getPoint()) < 0) table.clearSelection();
+            }
+        });
+        table.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke("ESCAPE"), "none");
+        table.getActionMap().put("none", new AbstractAction() {
+            @Override public void actionPerformed(java.awt.event.ActionEvent e) { table.clearSelection(); }
+        });
         table.getColumnModel().getColumn(0).setPreferredWidth(220);
         table.getColumnModel().getColumn(1).setPreferredWidth(130);
         table.getColumnModel().getColumn(5).setPreferredWidth(240);
@@ -173,7 +153,10 @@ public final class App {
         open.addActionListener(e -> openOutput());
         actions.add(open);
         actions.add(cancel);
-        button(actions, "Minify", this::run);
+        minifySelected.setEnabled(false);
+        minifySelected.addActionListener(e -> run(true));
+        actions.add(minifySelected);
+        button(actions, "Minify all", () -> run(false));
         frame.getRootPane().setDefaultButton(buttons.getLast());
         bottom.add(actions, BorderLayout.EAST);
 
@@ -300,12 +283,15 @@ public final class App {
         return bytes < 1024 ? bytes + " B" : String.format("%.1f KB", bytes / 1024.0);
     }
 
-    private void run() {
+    private void run(boolean selectedOnly) {
         if (files.isEmpty() || folder.getText().isBlank()) {
             details.setText(files.isEmpty() ? "Add at least one file first." : "Enter an output folder.");
             return;
         }
-        List<Path> inputs = List.copyOf(files), outputs;
+        var rows = selectedOnly
+                ? Arrays.stream(table.getSelectedRows()).map(table::convertRowIndexToModel).sorted().boxed().toList()
+                : java.util.stream.IntStream.range(0, files.size()).boxed().toList();
+        List<Path> inputs = rows.stream().map(files::get).toList(), outputs;
         try {
             outputs = inputs.stream().map(p -> Batch.target(p, suffix.getText(), folder.getText())).toList();
         } catch (InvalidPathException e) {
@@ -321,6 +307,11 @@ public final class App {
         String message = logging ? note.getText() : null;
         saveSettings();
         lastOut = null;
+        for (int row : rows) {
+            model.setValueAt(null, row, 3);
+            model.setValueAt(null, row, 4);
+            model.setValueAt("Waiting", row, 5);
+        }
         setBusy(true);
         progress.setMaximum(inputs.size());
         progress.setValue(0);
@@ -334,9 +325,10 @@ public final class App {
 
             @Override protected void process(List<Batch.Result> results) {
                 for (var r : results) {
-                    model.setValueAt(r.ok() ? r.after() : null, r.row(), 3);
-                    model.setValueAt(r.ok() ? r.savedPercent() : null, r.row(), 4);
-                    model.setValueAt(r.message(), r.row(), 5);
+                    int row = rows.get(r.row());
+                    model.setValueAt(r.ok() ? r.after() : null, row, 3);
+                    model.setValueAt(r.ok() ? r.savedPercent() : null, row, 4);
+                    model.setValueAt(r.message(), row, 5);
                     if (!r.ok()) failed++;
                     else if (lastOut == null) lastOut = outputs.get(r.row()).getParent();
                     progress.setValue(++done);
@@ -349,7 +341,7 @@ public final class App {
                 SwingUtilities.invokeLater(() -> {
                     try {
                         if (isCancelled()) {
-                            for (int i = 0; i < model.getRowCount(); i++)
+                            for (int i : rows)
                                 if ("Waiting".equals(model.getValueAt(i, 5))) model.setValueAt("Cancelled", i, 5);
                             details.setText("Cancelled. Files already being processed may still have been saved.");
                             progress.setString("Cancelled after " + done + " of " + inputs.size());
@@ -376,6 +368,7 @@ public final class App {
         busy = value;
         buttons.forEach(b -> b.setEnabled(!value));
         cancel.setEnabled(value);
+        minifySelected.setEnabled(!value && table.getSelectedRowCount() > 0);
         open.setEnabled(!value && lastOut != null);
     }
 }

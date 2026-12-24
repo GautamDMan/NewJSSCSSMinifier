@@ -35,8 +35,9 @@ Open `src/main/java/jscsssminifier/App.java` and click **Run** or **Debug** abov
 
 ## Using the app
 
-Drop files or folders onto the table, or use **Add files or folders**, then press **Minify**. Folders are searched at the top level only, for `.js` and `.css` names containing the suffix (`_dev` by default).
+Drop files or folders onto the table, or use **Add files or folders**, then press **Minify all**, or select some rows and press **Minify selected**. Folders are searched at the top level only, for `.js` and `.css` names containing the suffix (`_dev` by default).
 
+- **Minify all** runs every file in the list. **Minify selected** runs only the highlighted rows, and is available when at least one row is selected. Click empty space below the list, or press Escape, to select nothing.
 - Click a column header to sort. Click **Modified** twice for newest first.
 - **Remove selected** (or the Delete key) takes files off the list. **Clear list** empties it.
 - **Cancel** stops a run. Files already being processed may still be saved.
