@@ -35,11 +35,11 @@ Open `src/main/java/jscsssminifier/App.java` and click **Run** or **Debug** abov
 
 ## Using the app
 
-Type or **Browse…** an input folder to fill the list from it (**Reload** rescans it), or drop files or folders onto the table, or use **Add files or folders**, then press **Minify all**, or select some rows and press **Minify selected**. Folders are searched at the top level only, for `.js` and `.css` names containing the suffix (`_dev` by default).
+Choose an **Input folder** (type it, or **Browse…**) to fill the list from it. The **Output folder** below it is then chosen for you, as a folder named `custom` beside the input folder, and you can change it. Both paths stay visible at the top. **Reload** rescans the input folder without changing the output folder. You can also drop files or folders onto the table, then press **Minify all**, or select some rows and press **Minify selected**. Folders are searched at the top level only, for `.js` and `.css` names containing the suffix (`_dev` by default).
 
-- **Minify all** runs every file in the list. **Minify selected** runs only the highlighted rows, and is available when at least one row is selected. Click empty space below the list, or press Escape, to select nothing.
+- **Minify all** runs every file in the list, whatever is selected. **Minify selected** runs only the highlighted rows, and is available when at least one row is selected. Click empty space below the list, or press Escape, to select nothing.
 - Click a column header to sort. Click **Modified** twice for newest first.
-- **Remove selected** (or the Delete key) takes files off the list. **Clear list** empties it.
+- **Clear all** empties the list and clears both folders.
 - **Cancel** stops a run. Files already being processed may still be saved.
 - **Open output folder** is available after a run that saved at least one file.
 - **Dark mode** switches the theme straight away.
@@ -51,14 +51,14 @@ The app remembers these between runs:
 | Setting | When it is saved |
 |---|---|
 | Dark mode | As soon as you tick the box |
-| Suffix, output folder, JavaScript level, "Keep JavaScript readable" | When you press Minify, and when you close the window |
+| Suffix, JavaScript level, "Keep JavaScript readable" | When you press Minify, and when you close the window |
 | Log file option and its note | When you press Minify, and when you close the window |
-| Input folder box | When you press Minify, and when you close the window |
-| Files and folders you added (reloaded at startup) | Each time you add or remove one |
-| Folder where the file dialog opens next | When files are added, by the dialog or by drag and drop |
+| Input folder and output folder | When you press Minify, and when you close the window |
+| Files and folders you added (reloaded at startup) | Each time you add some |
+| Folder where the Browse dialogs open when no folder is set | When files are added |
 | Window size, position and maximized state | When you close the window |
 
-The list is rebuilt at startup from the files and folders you added, not saved as it was. Folders are scanned again, so new matching files appear and deleted ones don't. If you remove one file that came from a folder, it returns after a restart, because the folder is what's remembered. Use **Clear list** to forget everything.
+If the output folder is left empty, each file goes to a `custom` folder beside its own folder. The list is rebuilt at startup from the files and folders you added, not saved as it was. Folders are scanned again, so new matching files appear and deleted ones don't. Use **Clear all** to forget everything.
 
 Settings are stored per user by Java, not in the project folder. On Windows they are in the registry. To reset them, run this in PowerShell:
 
