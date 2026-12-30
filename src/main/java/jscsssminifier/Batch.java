@@ -83,6 +83,8 @@ final class Batch {
             return new Result(row, false, 0, 0, "Failed: not a UTF-8 file. Save it as UTF-8 and try again.");
         } catch (IOException | RuntimeException e) {
             return new Result(row, false, 0, 0, "Failed: " + e.getMessage());
+        } catch (StackOverflowError | OutOfMemoryError e) { // very large or deeply nested files
+            return new Result(row, false, 0, 0, "Failed: file too large or too deeply nested for the available memory.");
         }
     }
 }

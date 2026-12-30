@@ -353,6 +353,9 @@ public final class App {
 
     /** Replaces the list with the matching files of the input folder. */
     private void loadInput() {
+        if (busy) { // the list is in use by the running job
+            return;
+        }
         Path dir;
         try {
             dir = Path.of(inputFolder.getText().trim());
@@ -537,6 +540,8 @@ public final class App {
 
     private void setBusy(boolean value) {
         busy = value;
+        inputFolder.setEditable(!value); // Enter in this box reloads the list, which a running job must not see
+        outputFolder.setEditable(!value);
         buttons.forEach(b -> b.setEnabled(!value));
         cancel.setEnabled(value);
         minifySelected.setEnabled(!value && table.getSelectedRowCount() > 0);
