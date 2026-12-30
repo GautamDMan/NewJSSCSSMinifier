@@ -44,6 +44,30 @@ Choose an **Input folder** (type it, or **Browse…**) to fill the list from it.
 - **Open output folder** is available after a run that saved at least one file.
 - **Dark mode** switches the theme straight away.
 
+## Command line
+
+Give any options and the app runs without a window, minifying one file:
+
+    java -jar jscsssminifier-1.0.0.jar --input-path C:\site\src --input-name app_dev.js --output-path C:\site\custom --output-name app.min.js --level simple
+
+| Option | Meaning |
+|---|---|
+| `--input-path` | Folder that holds the input file (required) |
+| `--input-name` | Name of the input file, `.js` or `.css` (required) |
+| `--output-path` | Folder to write to, created if missing (required) |
+| `--output-name` | Name of the output file. Default: the input name |
+| `--level` | JavaScript only: `whitespace`, `simple` or `advanced`. Default: `simple` |
+| `--readable` | JavaScript only: keep the output readable |
+| `-h`, `--help` | Show the options |
+
+Put quotes around a path that contains spaces. Use `java`, not `javaw` or a double-click, so the result is printed. `--option=value` also works.
+
+The exit code is `0` when the file was saved, `1` when it could not be minified (for example a syntax error, in which case nothing is written) and `2` when the arguments are wrong. A script can check it:
+
+    java -jar jscsssminifier-1.0.0.jar --input-path src --input-name a.js --output-path out || echo failed
+
+`advanced` renames properties and can break code used by other files. The file name options take a name only, not a folder.
+
 ## Saved settings
 
 The app remembers these between runs:

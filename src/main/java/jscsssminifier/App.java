@@ -52,6 +52,9 @@ public final class App {
     private boolean busy;
 
     public static void main(String[] args) {
+        if (args.length > 0) { // command line mode: no window
+            System.exit(Cli.run(args, System.out, System.err));
+        }
         SwingUtilities.invokeLater(() -> {
             theme(Preferences.userNodeForPackage(App.class).getBoolean("dark", false));
             new App().show();
